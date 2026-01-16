@@ -295,3 +295,26 @@ plt.title("Correlation Heatmap: Severity vs Key Factors")
 plt.tight_layout()
 plt.savefig("outputs/severity_correlation_heatmap.png")
 plt.close()
+
+# =============================
+# WEEK 6: HYPOTHESIS TESTING
+# =============================
+from scipy.stats import ttest_ind
+
+# H1: Severity during Rain/Fog vs Clear
+rainy = df[df["Weather_Condition"].str.contains("Rain|Fog", na=False)]["Severity"]
+clear = df[df["Weather_Condition"] == "Clear"]["Severity"]
+
+t_stat, p_value = ttest_ind(rainy, clear, equal_var=False)
+
+print("\nHypothesis Test 1: Rain/Fog vs Clear")
+print("p-value:", p_value)
+
+# H2: Visibility vs Severity
+low_visibility = df[df["Visibility(mi)"] < 3]["Severity"]
+high_visibility = df[df["Visibility(mi)"] >= 10]["Severity"]
+
+t_stat2, p_value2 = ttest_ind(low_visibility, high_visibility, equal_var=False)
+
+print("\nHypothesis Test 2: Visibility impact on Severity")
+print("p-value:", p_value2)
