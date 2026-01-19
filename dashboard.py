@@ -4,213 +4,202 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 
 # -----------------------------
-# Page & Style Configuration
+# App Configuration
 # -----------------------------
 st.set_page_config(
     page_title="RoadSafe Analytics Dashboard",
     layout="wide"
 )
+
 sns.set_style("whitegrid")
 
 # -----------------------------
-# Load Data
+# Load Data (Optimized)
 # -----------------------------
-@st.cache_data
+@st.cache_data(show_spinner=False)
 def load_data():
-    return pd.read_parquet("US_Accidents_clean.parquet")
+    cols = [
+        "Severity", "State", "Weather_Condition", "Visibility(mi)",
+        "Temperature(F)", "Humidity(%)", "Hour", "Weekday", "Month",
+        "Start_Lat", "Start_Lng"
+    ]
+    return pd.read_parquet("US_Accidents_clean.parquet", columns=cols)
 
-df = load_data()
+with st.spinner("Loading optimized dataset..."):
+    df = load_data()
+
+st.title("🚦 RoadSafe Analytics Dashboard")
+st.write("US Road Accidents – Interactive Analysis")
+st.caption(f"Dataset Size: {df.shape[0]:,} records")
 
 # -----------------------------
 # Sidebar Filters
 # -----------------------------
 st.sidebar.header("🔎 Filters")
 
-# State filter
 selected_state = st.sidebar.selectbox(
     "Select State",
     options=["All"] + sorted(df["State"].dropna().unique())
 )
 
-# Severity filter
 selected_severity = st.sidebar.multiselect(
-    "Select Severity",
+    "Select Severity Level",
     options=sorted(df["Severity"].unique()),
     default=sorted(df["Severity"].unique())
 )
 
-# Weather filter
 selected_weather = st.sidebar.multiselect(
     "Select Weather Condition",
     options=sorted(df["Weather_Condition"].dropna().unique()),
     default=sorted(df["Weather_Condition"].dropna().unique())
 )
 
-# Apply filters
+selected_month = st.sidebar.multiselect(
+    "Select Month",
+    options=sorted(df["Month"].unique()),
+    default=sorted(df["Month"].unique())
+)
+
+# -----------------------------
+# Apply Filters
+# -----------------------------
 filtered_df = df.copy()
 
 if selected_state != "All":
     filtered_df = filtered_df[filtered_df["State"] == selected_state]
 
-filtered_df = filtered_df[filtered_df["Severity"].isin(selected_severity)]
-filtered_df = filtered_df[filtered_df["Weather_Condition"].isin(selected_weather)]
+filtered_df = filtered_df[
+    (filtered_df["Severity"].isin(selected_severity)) &
+    (filtered_df["Weather_Condition"].isin(selected_weather)) &
+    (filtered_df["Month"].isin(selected_month))
+]
 
 # -----------------------------
-# App Title
+# Sampling to Reduce Latency
 # -----------------------------
-st.title("🚦 RoadSafe Analytics Dashboard")
-st.write("US Road Accidents – Exploratory, Geospatial & Statistical Analysis")
-st.write("Filtered dataset size:", filtered_df.shape)
+MAX_ROWS = 200_000
+if len(filtered_df) > MAX_ROWS:
+    filtered_df = filtered_df.sample(MAX_ROWS, random_state=42)
 
 # -----------------------------
-# Create Tabs
+# Helper Cached Functions
 # -----------------------------
-tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+@st.cache_data
+def top_weather_severity(df):
+    return (
+        df.groupby("Weather_Condition")["Severity"]
+        .mean()
+        .sort_values(ascending=False)
+        .head(10)
+    )
+
+@st.cache_data
+def correlation_matrix(df):
+    cols = ["Severity", "Visibility(mi)", "Temperature(F)", "Humidity(%)"]
+    return df[cols].corr()
+
+# -----------------------------
+# Tabs
+# -----------------------------
+tabs = st.tabs([
     "📊 Overview",
     "📈 Univariate Analysis",
-    "🔁 Bivariate Analysis",
-    "🧠 Multivariate Analysis",
-    "🗺️ Geospatial Analysis",
+    "📉 Bivariate Analysis",
+    "🌍 Geospatial Analysis",
     "❓ Help"
 ])
 
-# =================================================
+# =============================
 # TAB 1: OVERVIEW
-# =================================================
-with tab1:
-    st.header("📊 Overview")
+# =============================
+with tabs[0]:
+    st.subheader("Project Overview")
 
     col1, col2, col3 = st.columns(3)
 
     col1.metric("Total Accidents", f"{len(filtered_df):,}")
-    col2.metric("Most Accident-Prone State", filtered_df["State"].mode()[0])
-    col3.metric("Peak Accident Hour", filtered_df["Hour"].mode()[0])
+    col2.metric("States Covered", filtered_df["State"].nunique())
+    col3.metric("Peak Hour", filtered_df["Hour"].value_counts().idxmax())
 
     st.subheader("Accident Severity Distribution")
     st.bar_chart(filtered_df["Severity"].value_counts().sort_index())
 
-    st.subheader("Accidents by Hour")
-    st.bar_chart(filtered_df["Hour"].value_counts().sort_index())
-
-# =================================================
+# =============================
 # TAB 2: UNIVARIATE ANALYSIS
-# =================================================
-with tab2:
-    st.header("📈 Univariate Analysis")
+# =============================
+with tabs[1]:
+    st.subheader("Univariate Analysis")
 
-    st.subheader("Accidents by Day of Week")
-    st.bar_chart(filtered_df["Weekday"].value_counts())
+    col1, col2 = st.columns(2)
 
-    st.subheader("Accidents by Month")
+    with col1:
+        st.write("Accidents by Hour")
+        st.bar_chart(filtered_df["Hour"].value_counts().sort_index())
+
+    with col2:
+        st.write("Accidents by Weekday")
+        st.bar_chart(filtered_df["Weekday"].value_counts())
+
+    st.write("Accidents by Month")
     st.bar_chart(filtered_df["Month"].value_counts().sort_index())
 
-    st.subheader("Temperature Distribution")
-    fig, ax = plt.subplots()
-    sns.histplot(filtered_df["Temperature(F)"].dropna(), bins=30, kde=True, ax=ax)
-    ax.set_xlabel("Temperature (°F)")
-    ax.set_ylabel("Frequency")
-    st.pyplot(fig)
-
-# =================================================
+# =============================
 # TAB 3: BIVARIATE ANALYSIS
-# =================================================
-with tab3:
-    st.header("🔁 Bivariate Analysis")
+# =============================
+with tabs[2]:
+    st.subheader("Bivariate Analysis")
 
-    st.subheader("Severity vs Visibility")
     fig, ax = plt.subplots()
     sns.boxplot(
         x="Severity",
         y="Visibility(mi)",
         data=filtered_df,
-        hue="Severity",
-        legend=False,
         ax=ax
     )
-    ax.set_xlabel("Severity")
-    ax.set_ylabel("Visibility (miles)")
+    ax.set_title("Severity vs Visibility")
     st.pyplot(fig)
 
     st.subheader("Average Severity by Weather Condition")
-    weather_severity = (
-        filtered_df.groupby("Weather_Condition")["Severity"]
-        .mean()
-        .sort_values(ascending=False)
-        .head(10)
+    weather_sev = top_weather_severity(filtered_df)
+    st.bar_chart(weather_sev)
+
+# =============================
+# TAB 4: GEOSPATIAL ANALYSIS
+# =============================
+with tabs[3]:
+    st.subheader("Accident Hotspots")
+
+    MAP_POINTS = 5000
+    map_df = (
+        filtered_df[["Start_Lat", "Start_Lng"]]
+        .dropna()
+        .sample(min(MAP_POINTS, len(filtered_df)), random_state=42)
+        .rename(columns={"Start_Lat": "lat", "Start_Lng": "lon"})
     )
-    st.bar_chart(weather_severity)
 
-# =================================================
-# TAB 4: MULTIVARIATE ANALYSIS
-# =================================================
-with tab4:
-    st.header("🧠 Multivariate Analysis")
-
-    st.subheader("Correlation Heatmap")
-
-    corr_columns = [
-        "Severity",
-        "Visibility(mi)",
-        "Temperature(F)",
-        "Humidity(%)"
-    ]
-
-    corr_df = filtered_df[corr_columns].corr()
-
-    fig, ax = plt.subplots()
-    sns.heatmap(
-        corr_df,
-        annot=True,
-        cmap="coolwarm",
-        fmt=".2f",
-        ax=ax
-    )
-    st.pyplot(fig)
-
-# =================================================
-# TAB 5: GEOSPATIAL ANALYSIS
-# =================================================
-with tab5:
-    st.header("🗺️ Geospatial Analysis")
-
-    st.subheader("Accident Hotspots (Sampled)")
-    sample_df = filtered_df.sample(10000, random_state=42)
-
-    map_df = sample_df.rename(columns={
-        "Start_Lat": "lat",
-        "Start_Lng": "lon"
-    })
-
-    st.map(map_df[["lat", "lon"]])
+    st.map(map_df)
 
     st.subheader("Top 5 Accident-Prone States")
     st.bar_chart(filtered_df["State"].value_counts().head(5))
 
-# =================================================
-# TAB 6: HELP
-# =================================================
-with tab6:
-    st.header("❓ How to Use This Dashboard")
+# =============================
+# TAB 5: HELP
+# =============================
+with tabs[4]:
+    st.subheader("How to Use This Dashboard")
 
     st.markdown("""
-    ### 🔎 Filters
-    - Use the **sidebar** to filter by State, Severity, and Weather.
-    - All visualizations update dynamically based on selected filters.
+    **Steps to explore the dashboard:**
+    1. Use filters on the left to select State, Severity, Weather, or Month.
+    2. Navigate through tabs for different analyses.
+    3. Hover on charts for insights.
+    4. Maps show accident hotspots using sampled data for performance.
 
-    ### 📊 Tabs Overview
-    - **Overview**: High-level KPIs and accident trends.
-    - **Univariate**: Single-variable distributions.
-    - **Bivariate**: Relationships between two variables.
-    - **Multivariate**: Correlation heatmap across multiple factors.
-    - **Geospatial**: Interactive accident hotspot maps.
-
-    ### 🧠 Key Insights
-    - Peak accidents occur during specific hours.
-    - Lower visibility is associated with higher severity.
-    - Weather conditions such as rain and fog increase accident severity.
-
-    ### 🛠️ Tip
-    - Start with the Overview tab, then explore deeper using filters.
+    **Performance Optimization Applied:**
+    - Column-level data loading  
+    - Smart sampling for visuals  
+    - Cached computations  
+    - Efficient filtering  
     """)
 
-    st.success("Milestone 3 Streamlit Dashboard Completed Successfully 🎉")
+st.success("✅ Milestone 4 Dashboard Ready & Optimized")
